@@ -2,7 +2,8 @@ num_ticks = 1
 
 [image_comparisons.output]
 known_failure = true
-tolerance = 2
+# Blur rounding differs by up to four channel levels between Metal and SwiftShader.
+tolerance = 4
 
 [player_options]
 with_renderer = { optional = false, quality = "high" }

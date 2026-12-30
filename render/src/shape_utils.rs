@@ -1315,6 +1315,15 @@ impl TessellationScale {
         }
     }
 
+    /// Hashable components for exact reuse of a finite stretch, with both zeros equal.
+    pub fn exact_key(self) -> Option<[u32; 3]> {
+        let components = [self.a, self.b, self.d];
+        components
+            .iter()
+            .all(|value| value.is_finite())
+            .then(|| components.map(|value| if value == 0.0 { 0 } else { value.to_bits() }))
+    }
+
     /// Returns the largest factor by which this scales a length in any direction.
     fn max_scale(&self) -> f32 {
         (self.a + self.d) / 2.0 + ((self.a - self.d) / 2.0).hypot(self.b)

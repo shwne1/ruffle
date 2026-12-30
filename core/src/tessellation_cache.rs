@@ -1,7 +1,9 @@
-use ruffle_render::backend::ShapeHandle;
+use ruffle_render::backend::{ShapeHandle, ShapeHandleImpl};
 use ruffle_render::matrix::Matrix;
 use ruffle_render::shape_utils::{DistilledShape, DrawCommand, DrawPath, TessellationScale};
 use smallvec::SmallVec;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
 
 /// The scale ratio threshold beyond which a fill-only mesh will be retessellated.
 const RETESSELLATION_SCALE_THRESHOLD: f32 = 2.0;
@@ -45,6 +47,13 @@ impl TessellationKey {
         }
     }
 
+    pub(crate) fn exact_stretch_key(self) -> Option<[u32; 3]> {
+        match self {
+            Self::Scale(_) => None,
+            Self::Stretch(stretch) => stretch.exact_key(),
+        }
+    }
+
     fn deviation(self, target: Self) -> Option<f32> {
         if self == target {
             return Some(0.0);
@@ -75,6 +84,46 @@ pub(crate) struct Tessellation {
     pub(crate) handle: ShapeHandle,
 }
 
+/// Exact lookup for meshes evicted from the LRU that can still be held by instances.
+pub(crate) struct LiveTessellations {
+    entries: HashMap<[u32; 3], Weak<dyn ShapeHandleImpl>>,
+    next_prune: usize,
+}
+
+impl LiveTessellations {
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            next_prune: 8,
+        }
+    }
+
+    pub(crate) fn find(&mut self, key: TessellationKey) -> Option<Tessellation> {
+        let bits = key.exact_stretch_key()?;
+        if let Some(handle) = self.entries.get(&bits)?.upgrade() {
+            Some(Tessellation {
+                key,
+                handle: ShapeHandle(handle),
+            })
+        } else {
+            self.entries.remove(&bits);
+            None
+        }
+    }
+
+    pub(crate) fn insert(&mut self, bits: [u32; 3], handle: &ShapeHandle) {
+        if self.entries.len() >= self.next_prune {
+            self.entries.retain(|_, handle| handle.strong_count() != 0);
+            self.next_prune = self.entries.len().saturating_mul(2).max(8);
+            // `retain` scans every bucket. Reduce the cost of future sweeps after a large drop.
+            if self.entries.capacity() > self.next_prune.saturating_mul(2) {
+                self.entries.shrink_to(self.next_prune);
+            }
+        }
+        self.entries.insert(bits, Arc::downgrade(&handle.0));
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct TessellationCache {
     entries: SmallVec<[Tessellation; RETESSELLATION_CACHE_SIZE]>,
@@ -95,13 +144,18 @@ impl TessellationCache {
         }
     }
 
-    /// Finds the mesh with the closest scale, from the shared cache.
+    /// Finds the mesh with the closest scale, including a mesh retained by an instance.
     ///
     /// If the closest scale is NOT within the retessellation thresholds,
     /// then `None` is returned, indicating that the shape should be retessellated at the target scale.
-    pub(crate) fn find_near_and_touch(&mut self, target: TessellationKey) -> Option<Tessellation> {
+    pub(crate) fn find_near_and_touch(
+        &mut self,
+        target: TessellationKey,
+        retained: Option<&Tessellation>,
+    ) -> Option<Tessellation> {
+        let retained = retained.and_then(|entry| Some((entry, entry.key.deviation(target)?)));
         let mut best_index = None;
-        let mut best_deviation = f32::INFINITY;
+        let mut best_deviation = retained.map_or(f32::INFINITY, |(_, deviation)| deviation);
 
         for (index, entry) in self.entries.iter().enumerate() {
             if let Some(deviation) = entry.key.deviation(target)
@@ -113,18 +167,26 @@ impl TessellationCache {
         }
 
         // If we found a suitable cached entry, move it to the most recently used position.
-        best_index.map(|index| self.touch_entry(index))
+        best_index
+            .map(|index| self.touch_entry(index))
+            .or_else(|| retained.map(|(entry, _)| entry.clone()))
+    }
+
+    /// Looks for an exact match before reusing a previously chosen approximate mesh.
+    pub(crate) fn find_exact_and_touch(&mut self, target: TessellationKey) -> Option<Tessellation> {
+        let index = self.entries.iter().position(|entry| entry.key == target)?;
+        Some(self.touch_entry(index))
     }
 
     /// Inserts a new cached shape handle with the given scale.
     ///
     /// If the cache is full, the least recently used entry will be evicted to make room for the new entry.
     /// We assume that the caller has already checked that the new entry is not too similar to existing entries.
-    pub(crate) fn insert(&mut self, entry: Tessellation) {
-        if self.entries.len() == RETESSELLATION_CACHE_SIZE {
-            self.entries.remove(0);
-        }
+    pub(crate) fn insert(&mut self, entry: Tessellation) -> Option<Tessellation> {
+        let evicted =
+            (self.entries.len() == RETESSELLATION_CACHE_SIZE).then(|| self.entries.remove(0));
         self.entries.push(entry);
+        evicted
     }
 
     /// Returns the number of cached entries currently stored in the cache.
@@ -166,7 +228,10 @@ mod tests {
                 handle: ShapeHandle(Arc::new(TestShape)),
             });
 
-            assert_eq!(cache.find_near_and_touch(vertical).is_some(), !uses_stretch);
+            assert_eq!(
+                cache.find_near_and_touch(vertical, None).is_some(),
+                !uses_stretch
+            );
         }
     }
 
@@ -180,9 +245,50 @@ mod tests {
         });
 
         let requested = TessellationKey::Stretch(TessellationScale::uniform(1.08));
-        let matched = cache.find_near_and_touch(requested).unwrap();
+        let matched = cache.find_near_and_touch(requested, None).unwrap();
         assert_eq!(matched.key, key);
         let beyond_original = TessellationKey::Stretch(TessellationScale::uniform(1.15));
         assert!(matched.key.deviation(beyond_original).is_none());
+    }
+
+    #[test]
+    fn live_tessellations_prune_dead_handles() {
+        let mut live = LiveTessellations::new();
+        for scale in 1..=64 {
+            let key = TessellationKey::Stretch(TessellationScale::uniform(scale as f32));
+            let handle = ShapeHandle(Arc::new(TestShape));
+            live.insert(key.exact_stretch_key().unwrap(), &handle);
+        }
+        assert!(live.entries.len() <= 8);
+
+        let last = TessellationKey::Stretch(TessellationScale::uniform(64.0));
+        assert!(live.find(last).is_none());
+        assert!(
+            !live
+                .entries
+                .contains_key(&last.exact_stretch_key().unwrap())
+        );
+    }
+
+    #[test]
+    fn live_tessellations_release_historical_capacity() {
+        let mut live = LiveTessellations::new();
+        let handles: Vec<_> = (1..=128)
+            .map(|scale| {
+                let key = TessellationScale::uniform(scale as f32)
+                    .exact_key()
+                    .unwrap();
+                let handle = ShapeHandle(Arc::new(TestShape));
+                live.insert(key, &handle);
+                handle
+            })
+            .collect();
+        let peak_capacity = live.entries.capacity();
+        drop(handles);
+
+        let key = TessellationScale::uniform(129.0).exact_key().unwrap();
+        live.insert(key, &ShapeHandle(Arc::new(TestShape)));
+        assert_eq!(live.entries.len(), 1);
+        assert!(live.entries.capacity() < peak_capacity / 2);
     }
 }
