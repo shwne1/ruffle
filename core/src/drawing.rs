@@ -244,7 +244,7 @@ impl Drawing {
             .scaled_handle
             .get_or_init(|| Box::new(RefCell::new(TessellationCache::new())))
             .borrow_mut();
-        if let Some(tessellation) = cache.find_near_and_touch(key) {
+        if let Some(tessellation) = cache.find_near_and_touch(key, None) {
             return Some(tessellation.handle);
         }
         let handle = renderer.register_shape_with_scale(shape(), self, key.scale());
