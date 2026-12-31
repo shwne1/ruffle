@@ -1,6 +1,6 @@
 num_ticks = 1
 
-# TODO Filters roundtrip through Fixed16/Fixed8, Flash keeps original Numbers
+# Flash and Ruffle differ on the strength returned for an out-of-range input.
 known_failure = true
 
 [[compilers]]

@@ -7,7 +7,7 @@
         private var _alphas:Array;
 
         [Ruffle(NativeAccessible)]
-        private var _angle:Number;
+        private var _angleRadians:Number;
 
         [Ruffle(NativeAccessible)]
         private var _blurX:Number;
@@ -44,10 +44,10 @@
         }
 
         public function get angle():Number {
-            return this._angle;
+            return this._angleRadians * (180 / Math.PI);
         }
         public function set angle(value:Number):void {
-            this._angle = value;
+            this._angleRadians = BitmapFilter.normalizeAngleToRadians(value);
         }
 
         public function get blurX():Number {

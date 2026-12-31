@@ -311,10 +311,14 @@ pub fn get_filters<'gc>(
     let this = this.as_object().unwrap();
 
     if let Some(dobj) = this.as_display_object() {
+        let angles = dobj.avm2_filter_angles();
         let array = dobj
             .filters()
             .iter()
-            .map(|f| f.as_avm2_object(activation))
+            .enumerate()
+            .map(|(index, filter)| {
+                filter.as_avm2_object(activation, angles.get(index).copied().flatten())
+            })
             .collect::<Result<Vec<Value<'gc>>, Error<'gc>>>()?;
 
         return Ok(ArrayObject::from_slice(activation.context, &array).into());
@@ -337,6 +341,7 @@ pub fn set_filters<'gc>(
                 let filter_class_object = activation.avm2().classes().bitmapfilter;
                 let filter_class = filter_class_object.inner_class_definition();
                 let mut filter_vec = Vec::with_capacity(filters_storage.length());
+                let mut angles = Vec::new();
 
                 for filter in filters_storage.iter().flatten() {
                     if !filter.is_of_type(filter_class) {
@@ -346,10 +351,19 @@ pub fn set_filters<'gc>(
                     let filter_object = filter
                         .as_object()
                         .expect("BitmapFilter value should be Object");
-                    filter_vec.push(Filter::from_avm2_object(activation, filter_object)?);
+                    let (filter, angle) =
+                        Filter::from_avm2_object_with_angle(activation, filter_object)?;
+                    if angle.is_some() || !angles.is_empty() {
+                        angles.resize(filter_vec.len(), None);
+                        angles.push(angle);
+                    }
+                    filter_vec.push(filter);
                 }
 
-                dobj.set_filters(filter_vec.into_boxed_slice());
+                dobj.set_filters_with_avm2_angles(
+                    filter_vec.into_boxed_slice(),
+                    angles.into_boxed_slice(),
+                );
             }
         } else {
             dobj.set_filters(Default::default());

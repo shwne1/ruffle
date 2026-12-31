@@ -31,11 +31,19 @@ pub trait FilterAvm2Ext {
     fn from_avm2_object<'gc>(
         activation: &mut Activation<'_, 'gc>,
         object: Object<'gc>,
-    ) -> Result<Filter, Error<'gc>>;
+    ) -> Result<Filter, Error<'gc>> {
+        Self::from_avm2_object_with_angle(activation, object).map(|(filter, _)| filter)
+    }
+
+    fn from_avm2_object_with_angle<'gc>(
+        activation: &mut Activation<'_, 'gc>,
+        object: Object<'gc>,
+    ) -> Result<(Filter, Option<f64>), Error<'gc>>;
 
     fn as_avm2_object<'gc>(
         &self,
         activation: &mut Activation<'_, 'gc>,
+        angle_radians: Option<f64>,
     ) -> Result<Value<'gc>, Error<'gc>>;
 }
 
@@ -68,17 +76,18 @@ impl Debug for ObjectWrapper {
 }
 
 impl FilterAvm2Ext for Filter {
-    fn from_avm2_object<'gc>(
+    fn from_avm2_object_with_angle<'gc>(
         activation: &mut Activation<'_, 'gc>,
         object: Object<'gc>,
-    ) -> Result<Filter, Error<'gc>> {
+    ) -> Result<(Filter, Option<f64>), Error<'gc>> {
         let bevel_filter = activation
             .avm2()
             .classes()
             .bevelfilter
             .inner_class_definition();
         if object.is_of_type(bevel_filter) {
-            return avm2_to_bevel_filter(activation, object);
+            let (filter, angle) = avm2_to_bevel_filter(activation, object)?;
+            return Ok((filter, Some(angle)));
         }
 
         let blur_filter = activation
@@ -87,7 +96,7 @@ impl FilterAvm2Ext for Filter {
             .blurfilter
             .inner_class_definition();
         if object.is_of_type(blur_filter) {
-            return avm2_to_blur_filter(activation, object);
+            return Ok((avm2_to_blur_filter(activation, object)?, None));
         }
 
         let color_matrix_filter = activation
@@ -96,7 +105,7 @@ impl FilterAvm2Ext for Filter {
             .colormatrixfilter
             .inner_class_definition();
         if object.is_of_type(color_matrix_filter) {
-            return avm2_to_color_matrix_filter(activation, object);
+            return Ok((avm2_to_color_matrix_filter(activation, object)?, None));
         }
 
         let convolution_filter = activation
@@ -105,7 +114,7 @@ impl FilterAvm2Ext for Filter {
             .convolutionfilter
             .inner_class_definition();
         if object.is_of_type(convolution_filter) {
-            return avm2_to_convolution_filter(activation, object);
+            return Ok((avm2_to_convolution_filter(activation, object)?, None));
         }
 
         let displacement_map_filter = activation
@@ -114,7 +123,7 @@ impl FilterAvm2Ext for Filter {
             .displacementmapfilter
             .inner_class_definition();
         if object.is_of_type(displacement_map_filter) {
-            return avm2_to_displacement_map_filter(activation, object);
+            return Ok((avm2_to_displacement_map_filter(activation, object)?, None));
         }
 
         let drop_shadow_filter = activation
@@ -123,7 +132,8 @@ impl FilterAvm2Ext for Filter {
             .dropshadowfilter
             .inner_class_definition();
         if object.is_of_type(drop_shadow_filter) {
-            return avm2_to_drop_shadow_filter(activation, object);
+            let (filter, angle) = avm2_to_drop_shadow_filter(activation, object)?;
+            return Ok((filter, Some(angle)));
         }
 
         let glow_filter = activation
@@ -132,7 +142,7 @@ impl FilterAvm2Ext for Filter {
             .glowfilter
             .inner_class_definition();
         if object.is_of_type(glow_filter) {
-            return avm2_to_glow_filter(activation, object);
+            return Ok((avm2_to_glow_filter(activation, object)?, None));
         }
 
         let gradient_bevel_filter = activation
@@ -141,9 +151,8 @@ impl FilterAvm2Ext for Filter {
             .gradientbevelfilter
             .inner_class_definition();
         if object.is_of_type(gradient_bevel_filter) {
-            return Ok(Filter::GradientBevelFilter(avm2_to_gradient_filter(
-                activation, object,
-            )?));
+            let (filter, angle) = avm2_to_gradient_filter(activation, object)?;
+            return Ok((Filter::GradientBevelFilter(filter), Some(angle)));
         }
 
         let gradient_glow_filter = activation
@@ -152,9 +161,8 @@ impl FilterAvm2Ext for Filter {
             .gradientglowfilter
             .inner_class_definition();
         if object.is_of_type(gradient_glow_filter) {
-            return Ok(Filter::GradientGlowFilter(avm2_to_gradient_filter(
-                activation, object,
-            )?));
+            let (filter, angle) = avm2_to_gradient_filter(activation, object)?;
+            return Ok((Filter::GradientGlowFilter(filter), Some(angle)));
         }
 
         let shader_filter = activation
@@ -163,9 +171,8 @@ impl FilterAvm2Ext for Filter {
             .shaderfilter
             .inner_class_definition();
         if object.is_of_type(shader_filter) {
-            return Ok(Filter::ShaderFilter(avm2_to_shader_filter(
-                activation, object,
-            )?));
+            let filter = avm2_to_shader_filter(activation, object)?;
+            return Ok((Filter::ShaderFilter(filter), None));
         }
 
         panic!("Unexpected BitmapFilter type {object:?}")
@@ -174,8 +181,9 @@ impl FilterAvm2Ext for Filter {
     fn as_avm2_object<'gc>(
         &self,
         activation: &mut Activation<'_, 'gc>,
+        angle_radians: Option<f64>,
     ) -> Result<Value<'gc>, Error<'gc>> {
-        match self {
+        let value = match self {
             Filter::BevelFilter(filter) => bevel_filter_to_avm2(activation, filter),
             Filter::BlurFilter(filter) => blur_filter_to_avm2(activation, filter),
             Filter::ColorMatrixFilter(filter) => color_matrix_filter_to_avm2(activation, filter),
@@ -194,17 +202,42 @@ impl FilterAvm2Ext for Filter {
                 gradient_filter_to_avm2(activation, filter, gradientglowfilter)
             }
             Filter::ShaderFilter(filter) => shader_filter_to_avm2(activation, filter),
+        }?;
+
+        if let Some((slot, render_angle)) = angle_slot_and_value(self) {
+            // Write radians directly to avoid rounding script angles again or
+            // wrapping SWF angles beyond a full turn in either direction.
+            let angle_radians = angle_radians.unwrap_or_else(|| render_angle.to_f64());
+            value
+                .as_object()
+                .expect("BitmapFilter constructor returns an object")
+                .set_slot_no_coerce(slot, angle_radians.into(), activation.gc());
         }
+        Ok(value)
+    }
+}
+
+fn angle_slot_and_value(filter: &Filter) -> Option<(usize, Fixed16)> {
+    match filter {
+        Filter::BevelFilter(filter) => Some((bevel_filter_slots::_ANGLE_RADIANS, filter.angle)),
+        Filter::DropShadowFilter(filter) => {
+            Some((drop_shadow_filter_slots::_ANGLE_RADIANS, filter.angle))
+        }
+        Filter::GradientBevelFilter(filter) => {
+            Some((gradient_bevel_filter_slots::_ANGLE_RADIANS, filter.angle))
+        }
+        Filter::GradientGlowFilter(filter) => {
+            Some((gradient_glow_filter_slots::_ANGLE_RADIANS, filter.angle))
+        }
+        _ => None,
     }
 }
 
 fn avm2_to_bevel_filter<'gc>(
     activation: &mut Activation<'_, 'gc>,
     object: Object<'gc>,
-) -> Result<Filter, Error<'gc>> {
-    let angle = object
-        .get_slot(bevel_filter_slots::ANGLE)
-        .coerce_to_number(activation)?;
+) -> Result<(Filter, f64), Error<'gc>> {
+    let angle = object.get_slot(bevel_filter_slots::_ANGLE_RADIANS).as_f64();
     let blur_x = object
         .get_slot(bevel_filter_slots::BLUR_X)
         .coerce_to_number(activation)?;
@@ -246,16 +279,17 @@ fn avm2_to_bevel_filter<'gc>(
     }
     flags.set(BevelFilterFlags::KNOCKOUT, knockout);
     flags |= BevelFilterFlags::from_passes(quality.clamp(0, 15) as u8);
-    Ok(Filter::BevelFilter(BevelFilter {
+    let filter = Filter::BevelFilter(BevelFilter {
         shadow_color: Color::from_rgb(shadow_color, (shadow_alpha * 255.0) as u8),
         highlight_color: Color::from_rgb(highlight_color, (highlight_alpha * 255.0) as u8),
         blur_x: Fixed16::from_f64(blur_x.max(0.0)),
         blur_y: Fixed16::from_f64(blur_y.max(0.0)),
-        angle: Fixed16::from_f64(angle.to_radians()),
+        angle: Fixed16::from_f64(angle),
         distance: Fixed16::from_f64(distance),
         strength: Fixed8::from_f64(strength.clamp(0.0, 255.0)),
         flags,
-    }))
+    });
+    Ok((filter, angle))
 }
 
 fn bevel_filter_to_avm2<'gc>(
@@ -266,7 +300,7 @@ fn bevel_filter_to_avm2<'gc>(
         activation,
         &[
             filter.distance.to_f64().into(),
-            filter.angle.to_f64().to_degrees().into(),
+            0.0.into(),
             filter.highlight_color.to_rgb().into(),
             (f64::from(filter.highlight_color.a) / 255.0).into(),
             filter.shadow_color.to_rgb().into(),
@@ -540,13 +574,13 @@ fn displacement_map_filter_to_avm2<'gc>(
 fn avm2_to_drop_shadow_filter<'gc>(
     activation: &mut Activation<'_, 'gc>,
     object: Object<'gc>,
-) -> Result<Filter, Error<'gc>> {
+) -> Result<(Filter, f64), Error<'gc>> {
     let alpha = object
         .get_slot(drop_shadow_filter_slots::ALPHA)
         .coerce_to_number(activation)?;
     let angle = object
-        .get_slot(drop_shadow_filter_slots::ANGLE)
-        .coerce_to_number(activation)?;
+        .get_slot(drop_shadow_filter_slots::_ANGLE_RADIANS)
+        .as_f64();
     let blur_x = object
         .get_slot(drop_shadow_filter_slots::BLUR_X)
         .coerce_to_number(activation)?;
@@ -581,15 +615,16 @@ fn avm2_to_drop_shadow_filter<'gc>(
     flags.set(DropShadowFilterFlags::INNER_SHADOW, inner);
     flags.set(DropShadowFilterFlags::KNOCKOUT, knockout);
     flags |= DropShadowFilterFlags::from_passes(quality.clamp(0, 15) as u8);
-    Ok(Filter::DropShadowFilter(DropShadowFilter {
+    let filter = Filter::DropShadowFilter(DropShadowFilter {
         color: Color::from_rgb(color, (alpha * 255.0) as u8),
-        angle: Fixed16::from_f64(angle.to_radians()),
+        angle: Fixed16::from_f64(angle),
         blur_x: Fixed16::from_f64(blur_x.max(0.0)),
         blur_y: Fixed16::from_f64(blur_y.max(0.0)),
         distance: Fixed16::from_f64(distance),
         strength: Fixed8::from_f64(strength.clamp(0.0, 255.0)),
         flags,
-    }))
+    });
+    Ok((filter, angle))
 }
 
 fn drop_shadow_filter_to_avm2<'gc>(
@@ -600,7 +635,7 @@ fn drop_shadow_filter_to_avm2<'gc>(
         activation,
         &[
             filter.distance.to_f64().into(),
-            filter.angle.to_f64().to_degrees().into(),
+            0.0.into(),
             filter.color.to_rgb().into(),
             (f64::from(filter.color.a) / 255.0).into(),
             filter.blur_x.to_f64().into(),
@@ -677,10 +712,10 @@ fn glow_filter_to_avm2<'gc>(
 fn avm2_to_gradient_filter<'gc>(
     activation: &mut Activation<'_, 'gc>,
     object: Object<'gc>,
-) -> Result<GradientFilter, Error<'gc>> {
+) -> Result<(GradientFilter, f64), Error<'gc>> {
     assert_eq!(
-        gradient_bevel_filter_slots::_ANGLE,
-        gradient_glow_filter_slots::_ANGLE
+        gradient_bevel_filter_slots::_ANGLE_RADIANS,
+        gradient_glow_filter_slots::_ANGLE_RADIANS
     );
     assert_eq!(
         gradient_bevel_filter_slots::_BLUR_X,
@@ -724,9 +759,11 @@ fn avm2_to_gradient_filter<'gc>(
         gradient_glow_filter_slots::_RATIOS
     );
 
+    // Color array coercion can run ActionScript, so use the same angle for both
+    // the rendering filter and the AVM2 snapshot.
     let angle = object
-        .get_slot(gradient_bevel_filter_slots::_ANGLE)
-        .coerce_to_number(activation)?;
+        .get_slot(gradient_bevel_filter_slots::_ANGLE_RADIANS)
+        .as_f64();
     let blur_x = object
         .get_slot(gradient_bevel_filter_slots::_BLUR_X)
         .coerce_to_number(activation)?;
@@ -757,15 +794,16 @@ fn avm2_to_gradient_filter<'gc>(
         flags |= GradientFilterFlags::ON_TOP;
     }
     flags |= GradientFilterFlags::from_passes(quality.clamp(0, 15) as u8);
-    Ok(GradientFilter {
+    let filter = GradientFilter {
         colors,
         blur_x: Fixed16::from_f64(blur_x.max(0.0)),
         blur_y: Fixed16::from_f64(blur_y.max(0.0)),
-        angle: Fixed16::from_f64(angle.to_radians()),
+        angle: Fixed16::from_f64(angle),
         distance: Fixed16::from_f64(distance),
         strength: Fixed8::from_f64(strength.clamp(0.0, 255.0)),
         flags,
-    })
+    };
+    Ok((filter, angle))
 }
 
 fn gradient_filter_to_avm2<'gc>(
@@ -786,7 +824,7 @@ fn gradient_filter_to_avm2<'gc>(
         activation,
         &[
             filter.distance.to_f64().into(),
-            filter.angle.to_f64().to_degrees().into(),
+            0.0.into(),
             colors.into(),
             alphas.into(),
             ratios.into(),

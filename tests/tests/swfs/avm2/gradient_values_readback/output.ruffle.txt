@@ -55,7 +55,7 @@ alpha inv: Infinity,1,1
 ratios: 17,128,239
 ==defaults
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 
 alphas: 
 alpha bytes: 
@@ -64,7 +64,7 @@ blurX: 4, blurY: 4
 strength: 1, quality: 1, type: inner, knockout: false
 ==quality negative
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255
@@ -73,7 +73,7 @@ blurX: 4, blurY: 4
 strength: 1, quality: 0, type: inner, knockout: false
 ==quality overflow
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255
@@ -82,7 +82,7 @@ blurX: 4, blurY: 4
 strength: 1, quality: 15, type: inner, knockout: false
 ==type outer
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255
@@ -97,7 +97,7 @@ error: TypeError: Error #2007: Parameter type must be non-null.
 	at Test()
 ==strength huge
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255
@@ -161,7 +161,7 @@ alpha inv: Infinity,1,1
 ratios: 17,128,239
 ==defaults
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 
 alphas: 
 alpha bytes: 
@@ -170,7 +170,7 @@ blurX: 4, blurY: 4
 strength: 1, quality: 1, type: inner, knockout: false
 ==quality negative
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255
@@ -179,7 +179,7 @@ blurX: 4, blurY: 4
 strength: 1, quality: 0, type: inner, knockout: false
 ==quality overflow
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255
@@ -188,7 +188,7 @@ blurX: 4, blurY: 4
 strength: 1, quality: 15, type: inner, knockout: false
 ==type outer
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255
@@ -203,7 +203,7 @@ error: TypeError: Error #2007: Parameter type must be non-null.
 	at Test()
 ==strength huge
 distance: 4
-angle: 44.999253346524966
+angle: 45
 colors: 1193046,11259375,6636321
 alphas: 0,0.2,1
 alpha bytes: 0,51,255

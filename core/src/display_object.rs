@@ -325,7 +325,7 @@ pub struct DisplayObjectBase<'gc> {
 
 #[derive(Clone)]
 struct DisplayObjectBaseMut {
-    filters: Box<[Filter]>,
+    filters: Option<Box<DisplayObjectFilters>>,
 
     blend_shader: Option<PixelBenderShaderHandle>,
 
@@ -334,11 +334,18 @@ struct DisplayObjectBaseMut {
     cache: Option<BitmapCache>,
 }
 
+#[derive(Clone, Default)]
+struct DisplayObjectFilters {
+    filters: Box<[Filter]>,
+    /// Full-precision angles in radians for AVM2 filters assigned by script.
+    avm2_angles: Box<[Option<f64>]>,
+}
+
 impl Default for DisplayObjectBase<'_> {
     fn default() -> Self {
         Self {
             cell: RefCell::new(DisplayObjectBaseMut {
-                filters: Default::default(),
+                filters: None,
                 blend_shader: None,
                 cache: None,
             }),
@@ -605,10 +612,26 @@ impl<'gc> DisplayObjectBase<'gc> {
     }
 
     fn filters(&self) -> Ref<'_, [Filter]> {
-        Ref::map(self.cell.borrow(), |c| &*c.filters)
+        Ref::map(self.cell.borrow(), |c| {
+            c.filters
+                .as_deref()
+                .map(|filters| filters.filters.as_ref())
+                .unwrap_or_default()
+        })
     }
 
-    fn set_filters(&self, filters: Box<[Filter]>) -> bool {
+    fn avm2_filter_angles(&self) -> Ref<'_, [Option<f64>]> {
+        Ref::map(self.cell.borrow(), |c| {
+            c.filters
+                .as_deref()
+                .map(|filters| filters.avm2_angles.as_ref())
+                .unwrap_or_default()
+        })
+    }
+
+    fn set_filters(&self, filters: Box<[Filter]>, avm2_angles: Box<[Option<f64>]>) -> bool {
+        debug_assert!(avm2_angles.is_empty() || avm2_angles.len() == filters.len());
+
         // The pixels of a map bitmap can change without changing its handle.
         // TODO: Find out whether the bitmap inputs of a `ShaderFilter` need the same.
         let has_map_bitmap = filters.iter().any(
@@ -616,8 +639,16 @@ impl<'gc> DisplayObjectBase<'gc> {
         );
 
         let mut write = self.cell.borrow_mut();
-        let changed = has_map_bitmap || filters != write.filters;
-        write.filters = filters;
+        let changed = if filters.is_empty() {
+            write.filters.take().is_some()
+        } else {
+            let current = write.filters.get_or_insert_with(Box::default);
+            let changed = has_map_bitmap || filters != current.filters;
+            current.filters = filters;
+            // The script-visible angle can change within one Fixed16 step.
+            current.avm2_angles = avm2_angles;
+            changed
+        };
         drop(write);
         if changed {
             self.recheck_cache_as_bitmap();
@@ -839,7 +870,7 @@ impl<'gc> DisplayObjectBase<'gc> {
 
     fn recheck_cache_as_bitmap(&self) {
         let mut write = self.cell.borrow_mut();
-        let should_cache = self.is_bitmap_cached_preference() || !write.filters.is_empty();
+        let should_cache = self.is_bitmap_cached_preference() || write.filters.is_some();
         if should_cache {
             write.cache.get_or_insert_default();
         } else {
@@ -1858,8 +1889,18 @@ pub trait TDisplayObject<'gc>:
         Gc::as_ref(self.base()).filters()
     }
 
+    #[no_dynamic]
+    fn avm2_filter_angles(self) -> Ref<'gc, [Option<f64>]> {
+        Gc::as_ref(self.base()).avm2_filter_angles()
+    }
+
     fn set_filters(self, filters: Box<[Filter]>) {
-        if self.base().set_filters(filters) {
+        self.set_filters_with_avm2_angles(filters, Default::default());
+    }
+
+    #[no_dynamic]
+    fn set_filters_with_avm2_angles(self, filters: Box<[Filter]>, angles: Box<[Option<f64>]>) {
+        if self.base().set_filters(filters, angles) {
             self.invalidate_cached_bitmap();
         }
     }

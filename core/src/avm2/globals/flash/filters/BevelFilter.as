@@ -3,7 +3,14 @@ package flash.filters {
         // FIXME these should all be getters/setters to match Flash
 
         [Ruffle(NativeAccessible)]
-        public var angle:Number;
+        private var _angleRadians:Number;
+
+        public function get angle():Number {
+            return this._angleRadians * (180 / Math.PI);
+        }
+        public function set angle(value:Number):void {
+            this._angleRadians = BitmapFilter.normalizeAngleToRadians(value);
+        }
 
         [Ruffle(NativeAccessible)]
         public var blurX:Number;

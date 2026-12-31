@@ -1,0 +1,33 @@
+Swf(
+    version: 32,
+    stage: (width: 300, height: 100),
+    frame_rate: 24.0,
+    tags: [
+        FileAttributes(action_script_3: true),
+        DoAbc(Asc(file: "FilterAngles.as")),
+        SymbolClass([(character: 0, name: "FilterAngles")]),
+        DefineSprite(id: 1, tags: [ShowFrame, End]),
+
+        // PlaceObject3 with a drop shadow whose Fixed16 angle is approximately 45°.
+        Raw(code: 70, data: InlineBytes([
+            "26 01  01 00  01 00  00", // Flags, depth, character ID, identity matrix.
+            "73 68 61 64 6f 77 34 35 00", // "shadow45"
+            "01 00  ff 00 00 ff", // One drop shadow filter, red RGBA.
+            "00 00 04 00  00 00 04 00", // Blur X and Y.
+            "0f c9 00 00  00 00 04 00", // Angle and distance.
+            "00 01 21", // Strength and flags.
+        ])),
+
+        // PlaceObject3 with a gradient glow whose Fixed16 angle exceeds 360°.
+        Raw(code: 70, data: InlineBytes([
+            "26 01  02 00  01 00  00", // Flags, depth, character ID, identity matrix.
+            "67 72 61 64 69 65 6e 74 57 69 64 65 00", // "gradientWide"
+            "01 04 02  ff 00 00 ff  ff ff ff ff  00 ff", // One gradient glow, two colors and ratios.
+            "00 00 04 00  00 00 04 00", // Blur X and Y.
+            "86 78 06 00  00 00 04 00", // Angle and distance.
+            "00 01 21", // Strength and flags.
+        ])),
+        ShowFrame,
+        End,
+    ],
+)
